@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <style>
+        body { margin: 0; padding: 10px; font-family: 'Segoe UI', sans-serif; background: transparent; overflow: hidden; height: auto; }
+        
+        #search-bar { 
+            background: rgba(30, 30, 30, 0.95); 
+            color: white; 
+            border-radius: 12px; 
+            padding: 25px;
+            border: 1px solid #444; 
+            backdrop-filter: blur(15px);
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            position: relative;
+            min-height: 80px;
+        }
+
+        .input-wrapper { display: flex; align-items: center; gap: 10px; }
+
+        input { flex-grow: 1; background: transparent; border: none; color: white; font-size: 20px; outline: none; }
+        input:disabled { color: #888; cursor: not-allowed; }
+
+        /* Terminate / Square Icon */
+        #stop-btn {
+            display: none; /* Hidden by default */
+            width: 15px;
+            height: 15px;
+            background: #ff5f56;
+            border-radius: 4px; /* Square shape */
+            cursor: pointer;
+            transition: transform 0.1s;
+            margin-right: 30px;
+        }
+        #stop-btn:hover { background: #ff3b30; transform: scale(1.1); }
+
+        .results-container {
+            max-height: 400px;
+            overflow-y: auto;
+            padding-right: 5px;
+        }
+        .results-container::-webkit-scrollbar { width: 5px; }
+        .results-container::-webkit-scrollbar-thumb { background: #555; border-radius: 10px; }
+
+        #response { font-size: 15px; line-height: 1.6; color: #ddd; white-space: pre-wrap; }
+        #floating-logo { display: none; width: 70px; height: 70px; background: rgba(45, 45, 45, 0.8); border-radius: 50%; border: 2px solid #555; text-align: center; line-height: 70px; font-size: 40px; cursor: pointer; }
+        #close-btn { position: absolute; top: 12px; right: 15px; cursor: pointer; color: #999; font-size: 20px; }
+    </style>
+</head>
+<body>
+    <div id="search-bar">
+        <div id="close-btn" onclick="closeApp()">&times;</div>
+        
+        <div class="input-wrapper">
+            <input type="text" id="cmd" placeholder="How can I help, Abhiraj?" autofocus>
+            <div id="stop-btn" onclick="terminateRequest()"></div>
+        </div>
+
+        <div class="results-container">
+            <div id="response">Ready...</div>
+        </div>
+    </div>
+    <div id="floating-logo" onclick="expandWindow()">🤖</div>
+
+    <script>
+        const { ipcRenderer } = require('electron');
+        const input = document.getElementById('cmd');
+        const resp = document.getElementById('response');
+        const stopBtn = document.getElementById('stop-btn');
+        let controller; // To store the AbortController
+
+        function sendResize() {
+            ipcRenderer.send('resize-window', document.getElementById('search-bar').offsetHeight);
+        }
+
+        // Logic to stop the execution
+        function terminateRequest() {
+            if (controller) {
+                controller.abort(); // Kills the fetch request
+                resp.innerText = "Execution terminated.";
+                resetUI();
+            }
+        }
+
+        function resetUI() {
+            input.disabled = false;
+            input.value = ''; // Clear text only AFTER answer or stop
+            stopBtn.style.display = 'none';
+            input.focus();
+            sendResize();
+        }
+
+        input.addEventListener('keydown', async (e) => {
+            if (e.key === 'Enter' && input.value.trim() !== "" && !input.disabled) {
+                const val = input.value;
+                input.disabled = true; // Lock the box
+                stopBtn.style.display = 'block'; // Show square icon
+                resp.innerText = "Thinking...";
+                sendResize();
+
+                controller = new AbortController(); // Initialize stop signal
+
+                try {
+                    const response = await fetch('http://127.0.0.1:8000/ask', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ prompt: val }),
+                        signal: controller.signal // Link the stop button to this request
+                    });
+                    const data = await response.json();
+                    resp.innerText = data.output || data.message;
+                } catch (err) {
+                    if (err.name === 'AbortError') return; // Handled by terminateRequest
+                    resp.innerText = "Bridge connection failed...";
+                } finally {
+                    resetUI(); // Unlock everything
+                }
+            }
+        });
+
+        // Toggle and Close logic...
+        ipcRenderer.on('change-view', (ev, mode) => {
+            document.getElementById('search-bar').style.display = (mode === 'icon' ? 'none' : 'flex');
+            document.getElementById('floating-logo').style.display = (mode === 'icon' ? 'block' : 'none');
+            if (mode === 'bar') { setTimeout(() => { input.focus(); sendResize(); }, 100); }
+        });
+        function expandWindow() { ipcRenderer.send('toggle-request'); }
+        function closeApp() { ipcRenderer.send('close-app'); }
+        window.addEventListener('load', () => setTimeout(sendResize, 100));
+    </script>
+</body>
+</html>
